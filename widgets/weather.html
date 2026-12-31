@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'" />
+    <title>天气</title>
+    <link rel="stylesheet" href="../renderer/style.css" />
+  </head>
+  <body class="weather-widget">
+    <div class="window-frame"></div>
+
+    <div class="card">
+      <form class="city-form" id="cityForm" autocomplete="off">
+        <input id="cityInput" type="text" placeholder="输入城市名，回车确认" spellcheck="false" />
+      </form>
+
+      <div class="weather-top">
+        <div class="weather-city" id="city">定位中…</div>
+        <button class="weather-edit" id="editBtn" type="button" title="更换城市">编辑</button>
+      </div>
+
+      <div class="weather-main">
+        <div class="weather-temp" id="temp">--<span class="unit">°</span></div>
+        <div class="weather-icon" id="icon"></div>
+      </div>
+
+      <div class="weather-bottom">
+        <span id="desc">读取中…</span>
+        <span id="range"></span>
+      </div>
+
+      <div class="weather-meta" id="meta"></div>
+    </div>
+
+    <script src="../renderer/common.js"></script>
+    <script src="../renderer/weather.js"></script>
+  </body>
+</html>
