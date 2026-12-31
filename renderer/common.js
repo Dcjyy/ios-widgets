@@ -128,12 +128,11 @@
     });
   }
 
-  /* 锁定位置 / 锁定大小：由右键菜单经主进程推送过来 */
+  /* 锁定位置 / 锁定大小：由右键菜单经主进程推送过来。
+     锁定时给 body 加 pos-locked，CSS 会把整个卡片的 -webkit-app-region 从 drag 撤成 no-drag，
+     系统层就不再把这个窗口当作可拖动区域（主进程那边还有 will-move + move 拉回 两道保险）。 */
   function applyLock(locked) {
     document.body.classList.toggle('pos-locked', !!locked);
-    if (locked && window.api && typeof window.api.stopDrag === 'function') {
-      window.api.stopDrag();
-    }
   }
 
   function applySizeLock(locked) {
@@ -150,41 +149,14 @@
     }
   }
 
-  /* 拖动窗口：交给主进程按光标位置移动，锁定时不响应 */
-  const NO_DRAG_SELECTOR =
-    'input, textarea, select, button, a, .no-drag, .resize-handle, .game-item, .periph-list, .games-list';
-
-  function bindWindowDrag() {
-    let dragging = false;
-
-    function endDrag() {
-      if (!dragging) return;
-      dragging = false;
-      document.body.classList.remove('dragging');
-      if (window.api && typeof window.api.stopDrag === 'function') window.api.stopDrag();
-    }
-
-    document.addEventListener('mousedown', (event) => {
-      if (event.button !== 0) return;
-      if (document.body.classList.contains('pos-locked')) return;
-      const target = event.target;
-      if (target && target.closest && target.closest(NO_DRAG_SELECTOR)) return;
-
-      dragging = true;
-      document.body.classList.add('dragging');
-      if (window.api && typeof window.api.startDrag === 'function') window.api.startDrag();
-    });
-
-    document.addEventListener('mouseup', endDrag);
-    window.addEventListener('blur', endDrag);
-  }
+  /* 立刻注册监听：脚本在 body 末尾加载，body 已存在；
+     主进程在 ready-to-show / did-finish-load 都会推一次状态，这里越早挂上越不会漏。 */
+  bindLockEvents();
 
   onReady(() => {
     injectResizeHandle();
     markNoDrag();
     guardInputs();
-    bindLockEvents();
-    bindWindowDrag();
 
     const observer = new MutationObserver(() => markNoDrag());
     observer.observe(document.body, { childList: true, subtree: true });
