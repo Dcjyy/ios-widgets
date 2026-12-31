@@ -1,0 +1,279 @@
+'use strict';
+
+(function () {
+  const REFRESH_MS = 10 * 60 * 1000;
+
+  /* WMO 天气代码 -> 中文描述 + 图标类型 */
+  const WMO = {
+    0: { text: '晴', icon: 'clear' },
+    1: { text: '晴间多云', icon: 'partly' },
+    2: { text: '多云', icon: 'partly' },
+    3: { text: '阴', icon: 'cloud' },
+    45: { text: '有雾', icon: 'fog' },
+    48: { text: '雾凇', icon: 'fog' },
+    51: { text: '小毛毛雨', icon: 'drizzle' },
+    53: { text: '毛毛雨', icon: 'drizzle' },
+    55: { text: '大毛毛雨', icon: 'drizzle' },
+    56: { text: '冻毛毛雨', icon: 'drizzle' },
+    57: { text: '强冻毛毛雨', icon: 'drizzle' },
+    61: { text: '小雨', icon: 'rain' },
+    63: { text: '中雨', icon: 'rain' },
+    65: { text: '大雨', icon: 'rain' },
+    66: { text: '冻雨', icon: 'rain' },
+    67: { text: '强冻雨', icon: 'rain' },
+    71: { text: '小雪', icon: 'snow' },
+    73: { text: '中雪', icon: 'snow' },
+    75: { text: '大雪', icon: 'snow' },
+    77: { text: '米雪', icon: 'snow' },
+    80: { text: '阵雨', icon: 'rain' },
+    81: { text: '强阵雨', icon: 'rain' },
+    82: { text: '暴雨', icon: 'rain' },
+    85: { text: '阵雪', icon: 'snow' },
+    86: { text: '强阵雪', icon: 'snow' },
+    95: { text: '雷阵雨', icon: 'thunder' },
+    96: { text: '雷阵雨伴冰雹', icon: 'thunder' },
+    99: { text: '强雷阵雨伴冰雹', icon: 'thunder' }
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const cityEl = $('city');
+  const tempEl = $('temp');
+  const iconEl = $('icon');
+  const descEl = $('desc');
+  const rangeEl = $('range');
+  const metaEl = $('meta');
+  const formEl = $('cityForm');
+  const inputEl = $('cityInput');
+  const editBtn = $('editBtn');
+
+  let currentCity = '';
+  let loading = false;
+
+  /* ---------------- 图标 ---------------- */
+
+  const CLOUD_PATH =
+    'M19.35 10.04A7.49 7.49 0 0 0 12 4 7.5 7.5 0 0 0 5.35 8.04 5.99 5.99 0 0 0 6 20h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z';
+
+  function svg(body) {
+    return (
+      '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      body +
+      '</svg>'
+    );
+  }
+
+  function sunBody() {
+    return (
+      '<circle cx="12" cy="12" r="4.5" fill="#ffd60a"/>' +
+      '<g stroke="#ffd60a" stroke-width="1.6" stroke-linecap="round">' +
+      '<path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2"/>' +
+      '<path d="M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>' +
+      '</g>'
+    );
+  }
+
+  function moonBody() {
+    return '<path d="M20.6 14.5A8.7 8.7 0 0 1 9.5 3.4a8.7 8.7 0 1 0 11.1 11.1z" fill="#e5e5ea"/>';
+  }
+
+  function iconSvg(kind, isDay) {
+    const day = isDay !== false;
+
+    if (kind === 'clear') return svg(day ? sunBody() : moonBody());
+
+    if (kind === 'partly') {
+      const top = day ? '<circle cx="9.2" cy="8.4" r="3.6" fill="#ffd60a"/>' : '<path d="M16.4 10.6A5.6 5.6 0 0 1 9.6 3.9a5.6 5.6 0 1 0 6.8 6.7z" fill="#e5e5ea"/>';
+      return svg(
+        top +
+          '<path d="' + CLOUD_PATH + '" fill="#d1d1d6" transform="translate(3.2 6.2) scale(0.72)"/>'
+      );
+    }
+
+    if (kind === 'cloud') {
+      return svg('<path d="' + CLOUD_PATH + '" fill="#c7c7cc"/>');
+    }
+
+    if (kind === 'fog') {
+      return svg(
+        '<path d="' + CLOUD_PATH + '" fill="#c7c7cc" transform="translate(0 -3.2) scale(1 0.86)"/>' +
+          '<g stroke="#d1d1d6" stroke-width="1.6" stroke-linecap="round">' +
+          '<path d="M5.5 18.4h13M7.5 21.4h10"/>' +
+          '</g>'
+      );
+    }
+
+    if (kind === 'drizzle') {
+      return svg(
+        '<path d="' + CLOUD_PATH + '" fill="#c7c7cc" transform="translate(0 -2.4)"/>' +
+          '<g stroke="#64d2ff" stroke-width="1.6" stroke-linecap="round">' +
+          '<path d="M9 18.4l-0.9 2.6M14.8 18.4l-0.9 2.6"/>' +
+          '</g>'
+      );
+    }
+
+    if (kind === 'rain') {
+      return svg(
+        '<path d="' + CLOUD_PATH + '" fill="#b8b8c0" transform="translate(0 -2.4)"/>' +
+          '<g stroke="#64d2ff" stroke-width="1.7" stroke-linecap="round">' +
+          '<path d="M7.4 17.8l-1 3.2M12 17.8l-1 3.2M16.6 17.8l-1 3.2"/>' +
+          '</g>'
+      );
+    }
+
+    if (kind === 'snow') {
+      return svg(
+        '<path d="' + CLOUD_PATH + '" fill="#d1d1d6" transform="translate(0 -2.4)"/>' +
+          '<g fill="#eaf6ff">' +
+          '<circle cx="7.2" cy="19" r="1.15"/><circle cx="12" cy="20.2" r="1.15"/><circle cx="16.8" cy="19" r="1.15"/>' +
+          '</g>'
+      );
+    }
+
+    if (kind === 'thunder') {
+      return svg(
+        '<path d="' + CLOUD_PATH + '" fill="#9a9aa4" transform="translate(0 -3.2)"/>' +
+          '<path d="M13.4 14.2l-4.2 5.1h2.9l-1.2 3.9 4.9-5.6h-3l1.6-3.4z" fill="#ffd60a"/>'
+      );
+    }
+
+    return svg(day ? sunBody() : moonBody());
+  }
+
+  /* ---------------- 渲染 ---------------- */
+
+  function safeRound(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.round(n) : null;
+  }
+
+  function render(data) {
+    if (!data || !data.ok) {
+      if (cityEl) cityEl.textContent = currentCity || '天气';
+      if (tempEl) tempEl.textContent = '--';
+      if (iconEl) iconEl.innerHTML = '';
+      if (descEl) {
+        descEl.textContent = '天气获取失败';
+        descEl.classList.add('weather-error');
+      }
+      if (rangeEl) rangeEl.textContent = '';
+      if (metaEl) metaEl.textContent = '检查网络后重试，或点击“编辑”更换城市';
+      return;
+    }
+
+    if (descEl) descEl.classList.remove('weather-error');
+
+    const meta = WMO[data.code] || { text: '未知天气', icon: 'clear' };
+    const kind = meta.icon;
+    const temp = safeRound(data.temp);
+    const max = safeRound(data.max);
+    const min = safeRound(data.min);
+    const feels = safeRound(data.feelsLike);
+    const humidity = safeRound(data.humidity);
+    const wind = safeRound(data.wind);
+
+    if (cityEl) cityEl.textContent = data.city || currentCity || '当前位置';
+    if (tempEl) {
+      tempEl.innerHTML = (temp === null ? '--' : String(temp)) + '<span class="unit">°</span>';
+    }
+    if (iconEl) iconEl.innerHTML = iconSvg(kind, data.isDay);
+    if (descEl) descEl.textContent = meta.text;
+    if (rangeEl) {
+      rangeEl.textContent =
+        max === null || min === null ? '' : '最高 ' + max + '° 最低 ' + min + '°';
+    }
+    if (metaEl) {
+      const parts = [];
+      if (feels !== null) parts.push('体感 ' + feels + '°');
+      if (humidity !== null) parts.push('湿度 ' + humidity + '%');
+      if (wind !== null) parts.push('风 ' + wind + ' km/h');
+      metaEl.textContent = parts.join(' · ');
+      metaEl.style.display = parts.length ? '' : 'none';
+    }
+  }
+
+  function readStoredCity() {
+    try {
+      return window.localStorage.getItem('ios-widgets-city') || '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function storeCity(value) {
+    try {
+      if (value) window.localStorage.setItem('ios-widgets-city', value);
+      else window.localStorage.removeItem('ios-widgets-city');
+    } catch (err) {
+      /* 忽略存储失败 */
+    }
+  }
+
+  async function load(cityName) {
+    if (loading) return;
+    if (typeof cityName === 'string') currentCity = cityName.trim();
+
+    loading = true;
+    if (descEl && !descEl.textContent) descEl.textContent = '读取中…';
+
+    try {
+      if (!window.api || typeof window.api.getWeather !== 'function') return;
+      const data = await window.api.getWeather(currentCity);
+      render(data);
+    } catch (err) {
+      render(null);
+    } finally {
+      loading = false;
+    }
+  }
+
+  /* ---------------- 交互 ---------------- */
+
+  function showForm() {
+    if (!formEl || !inputEl) return;
+    formEl.classList.add('show');
+    inputEl.value = currentCity;
+    inputEl.focus();
+    inputEl.select();
+  }
+
+  function hideForm() {
+    if (!formEl) return;
+    formEl.classList.remove('show');
+  }
+
+  if (editBtn) {
+    editBtn.addEventListener('click', showForm);
+  }
+
+  if (formEl) {
+    formEl.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = inputEl ? inputEl.value.trim() : '';
+      currentCity = value;
+      storeCity(value);
+      hideForm();
+      load(value);
+    });
+  }
+
+  if (inputEl) {
+    inputEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        hideForm();
+      }
+    });
+    inputEl.addEventListener('mousedown', (event) => event.stopPropagation());
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideForm();
+  });
+
+  /* ---------------- 启动 ---------------- */
+
+  currentCity = readStoredCity();
+  if (editBtn) editBtn.textContent = currentCity ? '编辑' : '设置城市';
+  load(currentCity);
+  setInterval(() => load(currentCity), REFRESH_MS);
+})();
