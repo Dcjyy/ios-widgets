@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'" />
+    <title>游戏</title>
+    <link rel="stylesheet" href="../renderer/style.css" />
+  </head>
+  <body class="games-widget">
+    <div class="window-frame"></div>
+
+    <div class="card">
+      <div class="games-header">
+        <span class="games-title">游戏库</span>
+        <span class="games-count" id="gamesCount"></span>
+      </div>
+
+      <ul class="games-list" id="gamesList"></ul>
+
+      <div class="empty-state" id="emptyState">
+        <span>未发现游戏</span>
+        <span class="empty-hint" id="emptyHint">未检测到 Steam / Epic 游戏库</span>
+      </div>
+    </div>
+
+    <script src="../renderer/common.js"></script>
+    <script src="../renderer/games.js"></script>
+  </body>
+</html>
