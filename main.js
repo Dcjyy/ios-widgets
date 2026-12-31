@@ -403,6 +403,44 @@ function readPnpBattery() {
   });
 }
 
+/* 2.4G 无线接收器（罗技 Unifying/Bolt 等）不会出现在蓝牙列表里，
+   Windows 也不暴露电量：HID++ 协议只有厂商软件能读。
+   这里把它们单独列出来，避免用户以为“外设没被识别”。 */
+let receiverCache = { at: 0, list: [] };
+
+async function readWirelessReceivers() {
+  if (Date.now() - receiverCache.at < 5 * 60 * 1000) return receiverCache.list;
+
+  try {
+    const devices = await si.usb();
+    const seen = new Set();
+    const list = [];
+
+    for (const device of Array.isArray(devices) ? devices : []) {
+      const text = String((device && device.vendor) || '') + ' ' + String((device && device.name) || '');
+      if (!/logitech|罗技/i.test(text)) continue;
+      if (!/receiver|接收器|unifying|bolt|wireless|nano/i.test(text)) continue;
+
+      const key = String(device.name || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        name: String(device.name || '无线接收器'),
+        type: 'USB 接收器',
+        batteryPercent: null,
+        connected: true,
+        source: 'usb'
+      });
+    }
+
+    receiverCache = { at: Date.now(), list: list.slice(0, 2) };
+  } catch (err) {
+    receiverCache = { at: Date.now(), list: [] };
+  }
+
+  return receiverCache.list;
+}
+
 ipcMain.handle('get-battery', async () => {
   let system = {
     hasBattery: false,
@@ -473,6 +511,24 @@ ipcMain.handle('get-battery', async () => {
 
   peripherals = peripherals.slice(0, 8);
 
+  peripherals = peripherals.slice(0, 8);
+
+  peripherals = peripherals.slice(0, 8);
+
+  /* 再补上 2.4G 无线接收器（电量由厂商软件管理，这里只列名字） */
+  if (peripherals.length < 8) {
+    try {
+      const receivers = await readWirelessReceivers();
+      for (const item of receivers) {
+        if (peripherals.some((p) => p.name.toLowerCase() === item.name.toLowerCase())) continue;
+        peripherals.push(item);
+        if (peripherals.length >= 8) break;
+      }
+    } catch (err) {
+      /* 读不到接收器不影响已有列表 */
+    }
+  }
+
   return { ok: true, system, peripherals };
 });
 
@@ -480,20 +536,108 @@ ipcMain.handle('get-battery', async () => {
 /* 天气                                                                */
 /* ------------------------------------------------------------------ */
 
-async function geocodeCity(city) {
-  const url =
-    'https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=' +
-    encodeURIComponent(city);
-  const data = await httpsGetJson(url);
-  const hit = data && Array.isArray(data.results) ? data.results[0] : null;
-  if (!hit || typeof hit.latitude !== 'number' || typeof hit.longitude !== 'number') {
-    return null;
+/* 中文地名的常见后缀：Open-Meteo 的词库只认全称（“常州市”有、“常州”没有），
+   所以先按原样查，再用补后缀 / 去后缀的变体逐个试。 */
+const CITY_SUFFIXES = ['市', '县', '区', '州', '盟', '旗'];
+
+function cityVariants(name) {
+  const base = String(name || '')
+    .replace(/[\s,，]+/g, '')
+    .trim();
+  if (!base) return [];
+
+  const list = [base];
+  for (const suffix of CITY_SUFFIXES) {
+    if (!base.endsWith(suffix)) list.push(base + suffix);
   }
+  for (const suffix of CITY_SUFFIXES) {
+    if (base.endsWith(suffix) && base.length > suffix.length + 1) {
+      list.push(base.slice(0, base.length - suffix.length));
+    }
+  }
+  return Array.from(new Set(list)).slice(0, 6);
+}
+
+function pickBestPlace(results, query) {
+  const hits = (Array.isArray(results) ? results : []).filter(
+    (item) => item && typeof item.latitude === 'number' && typeof item.longitude === 'number'
+  );
+  if (!hits.length) return null;
+
+  const isCN = (item) => item.country_code === 'CN' || item.country === '中国';
+  const cn = hits.filter(isCN);
+  const pool = cn.length ? cn : hits;
+
+  const q = String(query || '').replace(/[市县区州盟旗]$/, '');
+  const exact = pool.filter((item) => String(item.name || '').replace(/[市县区州盟旗]$/, '') === q);
+
+  const best = exact[0] || pool[0];
   return {
-    latitude: hit.latitude,
-    longitude: hit.longitude,
-    name: hit.name || city
+    latitude: best.latitude,
+    longitude: best.longitude,
+    name: String(best.name || query).replace(/[市县区]$/, '') || query
   };
+}
+
+/* 兜底地理编码：Photon（OSM，免 key，支持中文与县区级） */
+const PHOTON_OK_TYPES = /^(city|town|village|municipality|district|county|state|region|locality|administrative|borough)$/i;
+
+async function geocodeByPhoton(city) {
+  const url =
+    'https://photon.komoot.io/api/?q=' + encodeURIComponent(city) + '&limit=8';
+  const data = await httpsGetJson(url);
+  const features = data && Array.isArray(data.features) ? data.features : [];
+  const hasCJK = /[\u4e00-\u9fa5]/.test(city);
+
+  for (const feature of features) {
+    const coord = feature && feature.geometry && feature.geometry.coordinates;
+    if (!Array.isArray(coord) || coord.length < 2) continue;
+
+    const props = feature.properties || {};
+    const kind = String(props.type || props.osm_value || '');
+    if (kind && !PHOTON_OK_TYPES.test(kind)) continue; /* 过滤邮编/门牌等噪音结果 */
+
+    const country = String(props.country || '');
+    const code = String(props.countrycode || props.country_code || '').toUpperCase();
+    if (hasCJK && country && !/中国|China/i.test(country) && code && code !== 'CN') {
+      continue; /* 中文查询只接受中国境内结果 */
+    }
+
+    const name = String(props.name || props.city || props.district || city).trim();
+    if (!name) continue;
+    return {
+      latitude: Number(coord[1]),
+      longitude: Number(coord[0]),
+      name: name.replace(/[市县区]$/, '') || city
+    };
+  }
+  return null;
+}
+
+async function geocodeCity(city) {
+  /* 1. Open-Meteo：词库较小，但结果干净；用变体name逐个试 */
+  for (const variant of cityVariants(city)) {
+    try {
+      const url =
+        'https://geocoding-api.open-meteo.com/v1/search?count=10&language=zh&format=json&name=' +
+        encodeURIComponent(variant);
+      const data = await httpsGetJson(url);
+      const place = pickBestPlace(data && data.results, city);
+      if (place) return place;
+    } catch (err) {
+      /* 换下一个变体 / 换兜底源 */
+    }
+  }
+
+  /* 2. Photon 兜底：覆盖县区级地名 */
+  try {
+    const place = await geocodeByPhoton(city);
+    if (place) return place;
+  } catch (err) {
+    /* 兜底也失败就返回 null，由上层给出“未找到该城市” */
+  }
+
+  return null;
 }
 
 async function locateByIp() {
@@ -960,6 +1104,73 @@ ipcMain.on('set-always-on-top', (event, value) => {
   if (!win || win.isDestroyed()) return;
   win.setAlwaysOnTop(!!value, 'floating');
 });
+
+/* ------------------------------------------------------------------ */
+/* 拖动：主进程按光标位置移动窗口                                       */
+/* Windows 下 CSS 的 -webkit-app-region: drag 走 WM_NCHITTEST，           */
+/* setMovable(false) 管不住它，所以拖动改成自己实现，锁定才真的生效。     */
+/* ------------------------------------------------------------------ */
+
+let dragSession = null;
+
+function stopDrag() {
+  if (!dragSession) return;
+  const { timer, win, name } = dragSession;
+  dragSession = null;
+  if (timer) clearInterval(timer);
+  if (win && !win.isDestroyed()) captureBounds(name, win);
+}
+
+ipcMain.on('drag-start', (event) => {
+  stopDrag();
+
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return;
+
+  const name = win.__widgetName || '';
+  if (name && widgetPrefs(name).locked) return; /* 锁定的窗口不接受拖动 */
+
+  const cursor = screen.getCursorScreenPoint();
+  const [wx, wy] = win.getPosition();
+
+  dragSession = {
+    win,
+    name,
+    dx: cursor.x - wx,
+    dy: cursor.y - wy,
+    lastX: cursor.x,
+    lastY: cursor.y,
+    still: 0,
+    timer: setInterval(() => {
+      if (!dragSession || !dragSession.win || dragSession.win.isDestroyed()) {
+        stopDrag();
+        return;
+      }
+      const point = screen.getCursorScreenPoint();
+
+      /* 光标停住 1.2 秒就认为拖拽结束（防止 mouseup 落在窗口外收不到） */
+      if (point.x === dragSession.lastX && point.y === dragSession.lastY) {
+        dragSession.still += 16;
+        if (dragSession.still > 1200) {
+          stopDrag();
+          return;
+        }
+      } else {
+        dragSession.still = 0;
+        dragSession.lastX = point.x;
+        dragSession.lastY = point.y;
+      }
+
+      try {
+        dragSession.win.setPosition(point.x - dragSession.dx, point.y - dragSession.dy, false);
+      } catch (err) {
+        stopDrag();
+      }
+    }, 16)
+  };
+});
+
+ipcMain.on('drag-end', () => stopDrag());
 
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */
