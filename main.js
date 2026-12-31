@@ -1,6 +1,16 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Menu, screen } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Tray,
+  nativeImage,
+  globalShortcut,
+  shell,
+  screen
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -20,6 +30,13 @@ const WIDGETS = {
 const WIDGET_ORDER = ['battery', 'weather', 'games'];
 
 const MIN_SIZE = 140;
+
+/* 托盘图标（32x32 PNG，内联 base64，打包后不依赖外部文件） */
+const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAArUlEQVR4nOWXsQ6DMAxELydP8MntWD4ZVqpuCEESk9hWlbchJX4XgxEAo5NKC6bPvrcItnfKOpKVuDYIPeS5mvSQ52rTS37nIIKh5+mvXEQwHD6A1HRgfen6NC8db8GqlGv3CBo5n1YbmDDiF6QmDBEMhw8gVh2oHUVpFT0ZU9UzMCteKk/2SO+C/zsFW+HrtSdHFxEMjxceXTg7WFpgKb8MYBXirmaK/jXD8HwB5AY5sAyVy7IAAAAASUVORK5CYII=';
+
+let tray = null;
+let isQuitting = false;
 
 /* ------------------------------------------------------------------ */
 /* 状态持久化                                                          */
@@ -57,12 +74,33 @@ function scheduleSave() {
 function captureBounds(name, win) {
   if (!win || win.isDestroyed()) return;
   const bounds = win.getBounds();
+  const prev =
+    widgetState[name] && typeof widgetState[name] === 'object' ? widgetState[name] : {};
   widgetState[name] = {
+    ...prev,
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height
   };
+  scheduleSave();
+}
+
+/* 每个窗口的锁定 / 置顶偏好（持久化在 widgets-state.json 的同一条记录里） */
+function widgetPrefs(name) {
+  const saved = widgetState[name];
+  const safe = saved && typeof saved === 'object' ? saved : {};
+  return {
+    locked: !!safe.locked,
+    lockedSize: !!safe.lockedSize,
+    onTop: !!safe.onTop
+  };
+}
+
+function setPref(name, patch) {
+  const prev =
+    widgetState[name] && typeof widgetState[name] === 'object' ? widgetState[name] : {};
+  widgetState[name] = { ...prev, ...patch };
   scheduleSave();
 }
 
@@ -108,6 +146,9 @@ function isOnSomeDisplay(bounds) {
 
 function buildContextMenu(win) {
   if (!win || win.isDestroyed()) return;
+  const name = win.__widgetName;
+  const prefs = name ? widgetPrefs(name) : { locked: false, lockedSize: false };
+
   const menu = Menu.buildFromTemplate([
     {
       label: '窗口置顶',
@@ -116,14 +157,44 @@ function buildContextMenu(win) {
       click: (item) => {
         if (win.isDestroyed()) return;
         win.setAlwaysOnTop(!!item.checked, 'floating');
+        if (name) setPref(name, { onTop: !!item.checked });
+      }
+    },
+    {
+      label: '锁定位置',
+      type: 'checkbox',
+      checked: prefs.locked,
+      click: (item) => {
+        if (win.isDestroyed()) return;
+        win.setMovable(!item.checked);
+        if (name) setPref(name, { locked: !!item.checked });
+        if (!win.isDestroyed()) {
+          win.webContents.send('lock-changed', { locked: !!item.checked });
+        }
+      }
+    },
+    {
+      label: '锁定大小',
+      type: 'checkbox',
+      checked: prefs.lockedSize,
+      click: (item) => {
+        if (win.isDestroyed()) return;
+        win.setResizable(!item.checked);
+        if (name) setPref(name, { lockedSize: !!item.checked });
+        if (!win.isDestroyed()) {
+          win.webContents.send('size-lock-changed', { locked: !!item.checked });
+        }
       }
     },
     { type: 'separator' },
     {
+      label: '显示所有小组件',
+      click: () => showAllWidgets()
+    },
+    { type: 'separator' },
+    {
       label: '退出所有小组件',
-      click: () => {
-        app.quit();
-      }
+      click: () => quitApp()
     }
   ]);
   menu.popup({ window: win });
@@ -162,11 +233,39 @@ function createWidget(name) {
     }
   });
 
+  win.__widgetName = name;
+  win.__hiddenByUser = false;
   win.setMenuBarVisibility(false);
+
+  const prefs = widgetPrefs(name);
+  win.setMovable(!prefs.locked);
+  win.setResizable(!prefs.lockedSize);
+  if (prefs.onTop) win.setAlwaysOnTop(true, 'floating');
+
+  /* 方案 A：拦截最小化（Win+D / 显示桌面 常走这条路径），立刻恢复 */
+  win.on('minimize', (event) => {
+    event.preventDefault();
+    if (win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.showInactive();
+  });
+
+  /* 方案 A 兜底：一旦变成不可见/被最小化（部分 Win+D 路径不触发 minimize），拉回桌面 */
+  win.on('blur', () => {
+    if (isQuitting || win.isDestroyed() || win.__hiddenByUser) return;
+    setTimeout(() => {
+      if (isQuitting || win.isDestroyed() || win.__hiddenByUser) return;
+      if (win.isMinimized() || !win.isVisible()) win.showInactive();
+    }, 320);
+  });
+
   win.loadFile(path.join(__dirname, 'widgets', name + '.html'));
 
   win.once('ready-to-show', () => {
-    if (!win.isDestroyed()) win.show();
+    if (win.isDestroyed()) return;
+    win.showInactive();
+    win.webContents.send('lock-changed', { locked: prefs.locked });
+    win.webContents.send('size-lock-changed', { locked: prefs.lockedSize });
   });
 
   win.on('move', () => captureBounds(name, win));
@@ -243,11 +342,80 @@ function httpsGetJson(url, timeoutMs) {
 /* 电池                                                                */
 /* ------------------------------------------------------------------ */
 
+/* 系统里那些不是“外设”的蓝牙条目（枚举器 / 协议服务 / 网卡自带蓝牙等） */
+const PERIPHERAL_NOISE =
+  /(枚举器|传输|服务|RFCOMM|TDI|Bluetooth Device|Microsoft|Intel\(R\)|Realtek|Qualcomm|Bluetooth\(R\))/i;
+
+function classifyDevice(name) {
+  if (/controller|gamepad|joystick|手柄|DualSense|DualShock|Xbox|Joy-?Con|Pro Controller/i.test(name)) {
+    return '手柄';
+  }
+  if (/mouse|鼠标/i.test(name)) return '鼠标';
+  if (/keyboard|键盘/i.test(name)) return '键盘';
+  if (/buds|airpods|headset|headphone|earbud|耳机|音箱|speaker/i.test(name)) return '耳机';
+  if (/watch|手表/i.test(name)) return '手表';
+  if (/trackpad|触控板/i.test(name)) return '触控板';
+  return '蓝牙设备';
+}
+
+function normalizePercent(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num =
+    typeof value === 'number' ? value : parseInt(String(value).replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(num) || num < 0 || num > 100) return null;
+  return Math.round(num);
+}
+
+/* 可选兜底：Windows 只在部分 BLE HID 设备上发布 DEVPKEY_Bluetooth_Battery。
+   systeminformation 在 Windows 分支里把 batteryPercent 写死为 null，
+   所以这里用一次 PowerShell 读取该属性，读到就补进结果。 */
+let pnpCache = { at: 0, map: new Map() };
+
+function readPnpBattery() {
+  const script = [
+    "$ErrorActionPreference='SilentlyContinue'",
+    'Get-PnpDevice -Class Bluetooth -PresentOnly | ForEach-Object {',
+    '  $id = $_.InstanceId; $n = $_.FriendlyName',
+    "  $p = Get-PnpDeviceProperty -InstanceId $id -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2'",
+    '  if ($p -and $p.Data -ne $null) { "$n|$($p.Data)" }',
+    '}'
+  ].join('\n');
+
+  return new Promise((resolve) => {
+    execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true, timeout: 9000 },
+      (err, stdout) => {
+        const map = new Map();
+        if (!err && stdout) {
+          for (const line of String(stdout).split(/\r?\n/)) {
+            const at = line.lastIndexOf('|');
+            if (at <= 0) continue;
+            const key = line.slice(0, at).trim().toLowerCase();
+            const percent = normalizePercent(line.slice(at + 1).trim());
+            if (key && percent !== null) map.set(key, percent);
+          }
+        }
+        resolve(map);
+      }
+    );
+  });
+}
+
 ipcMain.handle('get-battery', async () => {
+  let system = {
+    hasBattery: false,
+    percent: 0,
+    isCharging: false,
+    acConnected: false,
+    timeRemaining: 0
+  };
+
   try {
     const data = await si.battery();
     const pick = (camel, lower) => (data[camel] !== undefined ? data[camel] : data[lower]);
-    return {
+    system = {
       hasBattery: !!pick('hasBattery', 'hasbattery'),
       percent: Number(pick('percent', 'percent')) || 0,
       isCharging: !!pick('isCharging', 'ischarging'),
@@ -255,14 +423,57 @@ ipcMain.handle('get-battery', async () => {
       timeRemaining: Number(pick('timeRemaining', 'timeremaining')) || 0
     };
   } catch (err) {
-    return {
-      hasBattery: false,
-      percent: 0,
-      isCharging: false,
-      acConnected: false,
-      timeRemaining: 0
-    };
+    /* 系统电池读不到时保留默认值，不阻塞外设部分 */
   }
+
+  let peripherals = [];
+
+  try {
+    const devices = await si.bluetoothDevices();
+    if (Array.isArray(devices)) {
+      const seen = new Set();
+      for (const device of devices) {
+        if (!device) continue;
+        const name = String(device.name || '').trim();
+        if (!name) continue;
+        if (PERIPHERAL_NOISE.test(name)) continue;
+        if (device.connected === false) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        peripherals.push({
+          name,
+          type: classifyDevice(name),
+          batteryPercent: normalizePercent(device.batteryPercent),
+          connected: device.connected !== false,
+          source: 'bluetooth'
+        });
+      }
+    }
+  } catch (err) {
+    peripherals = [];
+  }
+
+  /* 有设备读不到电量时，尝试补一次 PnP 属性（缓存 3 分钟，避免频繁起进程） */
+  const missing = peripherals.some((p) => p.batteryPercent === null);
+  if (missing && Date.now() - pnpCache.at > 3 * 60 * 1000) {
+    try {
+      pnpCache = { at: Date.now(), map: await readPnpBattery() };
+    } catch (err) {
+      pnpCache = { at: Date.now(), map: new Map() };
+    }
+  }
+  if (missing && pnpCache.map.size) {
+    for (const item of peripherals) {
+      if (item.batteryPercent !== null) continue;
+      const hit = pnpCache.map.get(item.name.toLowerCase());
+      if (hit !== undefined) item.batteryPercent = hit;
+    }
+  }
+
+  peripherals = peripherals.slice(0, 8);
+
+  return { ok: true, system, peripherals };
 });
 
 /* ------------------------------------------------------------------ */
@@ -302,13 +513,39 @@ async function locateByIp() {
 }
 
 ipcMain.handle('get-weather', async (_event, city) => {
-  try {
-    const query = typeof city === 'string' ? city.trim() : '';
+  const explicit = typeof city === 'string' ? city.trim() : '';
 
+  try {
     let place = null;
-    if (query) place = await geocodeCity(query);
-    if (!place) place = await locateByIp();
-    if (!place) place = { latitude: 39.9042, longitude: 116.4074, name: '北京' };
+    let usedExplicit = false;
+
+    if (explicit) {
+      try {
+        place = await geocodeCity(explicit);
+      } catch (err) {
+        return {
+          ok: false,
+          error: '网络异常，暂时查不到天气：' + String((err && err.message) || err)
+        };
+      }
+      if (!place) {
+        return { ok: false, notFound: true, error: '未找到该城市：' + explicit };
+      }
+      usedExplicit = true;
+    } else {
+      /* 没有传城市：优先用上次记住的城市，再退回 IP 定位，最后北京 */
+      const remembered =
+        typeof widgetState.weatherCity === 'string' ? widgetState.weatherCity.trim() : '';
+      if (remembered) {
+        try {
+          place = await geocodeCity(remembered);
+        } catch (err) {
+          place = null;
+        }
+      }
+      if (!place) place = await locateByIp();
+      if (!place) place = { latitude: 39.9042, longitude: 116.4074, name: '北京' };
+    }
 
     const params = [
       'latitude=' + place.latitude,
@@ -325,9 +562,17 @@ ipcMain.handle('get-weather', async (_event, city) => {
     const maxArr = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : [];
     const minArr = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : [];
 
+    const cityName = place.name || explicit || '北京';
+
+    /* 用户明确指定过城市，就记下来，下次启动不再被 IP 定位覆盖 */
+    if (usedExplicit) {
+      widgetState.weatherCity = cityName;
+      scheduleSave();
+    }
+
     return {
       ok: true,
-      city: place.name || query || '北京',
+      city: cityName,
       temp: Math.round(current.temperature_2m),
       feelsLike: Math.round(current.apparent_temperature),
       humidity: Math.round(current.relative_humidity_2m),
@@ -338,7 +583,7 @@ ipcMain.handle('get-weather', async (_event, city) => {
       min: Math.round(minArr[0])
     };
   } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
+    return { ok: false, error: '天气服务请求失败：' + String((err && err.message) || err) };
   }
 });
 
@@ -391,7 +636,9 @@ function scanSteamLibrary(libraryRoot, out) {
   }
 
   for (const entry of entries) {
-    if (!/^appmanifest_\d+\.acf$/i.test(entry)) continue;
+    const fileMatch = /^appmanifest_(\d+)\.acf$/i.exec(entry);
+    if (!fileMatch) continue;
+    const appId = fileMatch[1];
 
     let text = '';
     try {
@@ -400,15 +647,26 @@ function scanSteamLibrary(libraryRoot, out) {
       continue;
     }
 
-    const match = text.match(/"name"\s+"([^"]*)"/i);
-    if (!match) continue;
+    const nameMatch = text.match(/"name"\s+"([^"]*)"/i);
+    if (!nameMatch) continue;
 
-    const name = match[1].trim();
+    const name = nameMatch[1].trim();
     if (!name) continue;
     if (/redistributable/i.test(name)) continue;
     if (/^proton\b/i.test(name)) continue;
 
-    out.push({ name, source: 'Steam' });
+    const dirMatch = text.match(/"installdir"\s+"([^"]*)"/i);
+    const folder = dirMatch ? dirMatch[1].trim() : '';
+    const installDir = folder ? path.join(appsDir, 'common', folder) : '';
+
+    out.push({
+      name,
+      source: 'Steam',
+      gameId: 'steam:' + appId,
+      appId,
+      installDir,
+      launchPath: ''
+    });
   }
 }
 
@@ -427,11 +685,173 @@ function scanEpic(out) {
       const name = String(data.DisplayName || '').trim();
       if (!name) continue;
       if (/^unreal engine/i.test(name)) continue;
-      out.push({ name, source: 'Epic' });
+
+      const installLocation = String(data.InstallLocation || '').trim();
+      const rawExe = String(data.LaunchExecutable || '')
+        .replace(/^["']|["']$/g, '')
+        .replace(/\//g, '\\')
+        .trim();
+
+      let launchPath = '';
+      if (rawExe) {
+        launchPath = installLocation ? path.join(installLocation, rawExe) : rawExe;
+      }
+
+      out.push({
+        name,
+        source: 'Epic',
+        gameId: 'epic:' + (String(data.AppName || '').trim() || name),
+        appId: '',
+        installDir: installLocation,
+        launchPath
+      });
     } catch (err) {
       /* 单个清单损坏不影响整体 */
     }
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 游戏图标与启动                                                      */
+/* ------------------------------------------------------------------ */
+
+const iconCache = new Map(); /* gameId -> dataURL（'' 表示确实取不到） */
+
+function existsFile(target) {
+  try {
+    return fs.statSync(target).isFile();
+  } catch (err) {
+    return false;
+  }
+}
+
+function httpsGetBuffer(url, timeoutMs) {
+  const limit = timeoutMs || 8000;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const request = https.get(
+      url,
+      { headers: { 'User-Agent': 'iOSWidgets/1.0 (Electron)' } },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          done(reject, new Error('HTTP ' + res.statusCode));
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on('data', (chunk) => {
+          size += chunk.length;
+          if (size > 4 * 1024 * 1024) {
+            request.destroy();
+            done(reject, new Error('图片过大'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => done(resolve, Buffer.concat(chunks)));
+      }
+    );
+
+    request.on('error', (err) => done(reject, err));
+    request.setTimeout(limit, () => {
+      request.destroy(new Error('请求超时'));
+    });
+  });
+}
+
+function toIconDataUrl(image) {
+  if (!image || image.isEmpty()) return '';
+  const size = image.getSize();
+  const width = size.width || 0;
+  if (!width) return '';
+  const resized = width > 128 ? image.resize({ width: 128 }) : image;
+  try {
+    return resized.toDataURL();
+  } catch (err) {
+    return '';
+  }
+}
+
+function findSteamLocalIcon(appId, libraries) {
+  for (const lib of libraries) {
+    const base = path.join(lib, 'appcache', 'librarycache');
+    for (const suffix of ['_icon.jpg', '_logo.png']) {
+      const candidate = path.join(base, appId + suffix);
+      if (existsFile(candidate)) return candidate;
+    }
+  }
+  return '';
+}
+
+async function resolveIcon(game, libraries) {
+  const key = game.gameId || game.name;
+  if (iconCache.has(key)) return iconCache.get(key);
+
+  let dataUrl = '';
+
+  if (game.appId) {
+    const local = findSteamLocalIcon(game.appId, libraries);
+    if (local) {
+      try {
+        dataUrl = toIconDataUrl(nativeImage.createFromPath(local));
+      } catch (err) {
+        dataUrl = '';
+      }
+    }
+
+    if (!dataUrl) {
+      const cdnList = [
+        'https://steamcdn-a.akamaihd.net/steam/apps/' + game.appId + '/logo.png',
+        'https://cdn.cloudflare.steamstatic.com/steam/apps/' + game.appId + '/logo.png'
+      ];
+      for (const url of cdnList) {
+        try {
+          const buf = await httpsGetBuffer(url, 8000);
+          dataUrl = toIconDataUrl(nativeImage.createFromBuffer(buf));
+          if (dataUrl) break;
+        } catch (err) {
+          /* 换下一个图标源 */
+        }
+      }
+    }
+  }
+
+  if (!dataUrl && game.launchPath && existsFile(game.launchPath)) {
+    try {
+      const image = await app.getFileIcon(game.launchPath, { size: 'normal' });
+      dataUrl = toIconDataUrl(image);
+    } catch (err) {
+      dataUrl = '';
+    }
+  }
+
+  iconCache.set(key, dataUrl);
+  return dataUrl;
+}
+
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+
+  async function run() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  }
+
+  const runners = [];
+  for (let i = 0; i < Math.min(limit, items.length); i += 1) runners.push(run());
+  await Promise.all(runners);
+  return results;
 }
 
 ipcMain.handle('get-games', async () => {
@@ -484,10 +904,37 @@ ipcMain.handle('get-games', async () => {
     const games = Array.from(dedup.values());
     games.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'));
 
+    await mapLimit(games, 6, async (game) => {
+      game.icon = await resolveIcon(game, allLibraries);
+    });
+
     return { ok: true, games };
   } catch (err) {
     return { ok: false, games: [], error: String((err && err.message) || err) };
   }
+});
+
+ipcMain.handle('open-game', async (_event, game) => {
+  const payload = game && typeof game === 'object' ? game : {};
+
+  const appId = String(payload.appId || '').replace(/[^\d]/g, '');
+  if (appId) {
+    try {
+      await shell.openExternal('steam://rungameid/' + appId);
+      return { ok: true, via: 'steam' };
+    } catch (err) {
+      return { ok: false, error: 'Steam 启动失败：' + String((err && err.message) || err) };
+    }
+  }
+
+  const launchPath = String(payload.launchPath || '').trim();
+  if (launchPath && existsFile(launchPath)) {
+    const message = await shell.openPath(launchPath);
+    if (!message) return { ok: true, via: 'exe' };
+    return { ok: false, error: '启动失败：' + message };
+  }
+
+  return { ok: false, error: '无法启动该游戏' };
 });
 
 /* ------------------------------------------------------------------ */
@@ -518,19 +965,105 @@ ipcMain.on('set-always-on-top', (event, value) => {
 /* 生命周期                                                            */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* 显示 / 隐藏 / 退出（托盘 + 快捷键恢复）                             */
+/* ------------------------------------------------------------------ */
+
+function ensureWidgets() {
+  for (const name of WIDGET_ORDER) {
+    const win = windows[name];
+    if (!win || win.isDestroyed()) createWidget(name);
+  }
+}
+
+function showAllWidgets() {
+  ensureWidgets();
+  for (const name of WIDGET_ORDER) {
+    const win = windows[name];
+    if (!win || win.isDestroyed()) continue;
+    win.__hiddenByUser = false;
+    if (win.isMinimized()) win.restore();
+    win.setSkipTaskbar(true);
+    win.showInactive();
+  }
+}
+
+function hideAllWidgets() {
+  for (const name of WIDGET_ORDER) {
+    const win = windows[name];
+    if (!win || win.isDestroyed()) continue;
+    win.__hiddenByUser = true;
+    win.hide();
+  }
+}
+
+function toggleAllWidgets() {
+  const anyVisible = WIDGET_ORDER.some((name) => {
+    const win = windows[name];
+    return win && !win.isDestroyed() && win.isVisible() && !win.__hiddenByUser;
+  });
+  if (anyVisible) hideAllWidgets();
+  else showAllWidgets();
+}
+
+function quitApp() {
+  isQuitting = true;
+  try {
+    globalShortcut.unregisterAll();
+  } catch (err) {
+    /* 忽略注销失败 */
+  }
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+  app.quit();
+}
+
+function createTray() {
+  const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  tray = new Tray(image);
+  tray.setToolTip('iOS 小组件（单击显示 / 隐藏）');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示所有小组件', click: () => showAllWidgets() },
+      { label: '隐藏所有小组件', click: () => hideAllWidgets() },
+      { type: 'separator' },
+      { label: '退出', click: () => quitApp() }
+    ])
+  );
+  tray.on('click', () => toggleAllWidgets());
+  tray.on('double-click', () => showAllWidgets());
+  return tray;
+}
+
 app.whenReady().then(() => {
   statePath = path.join(app.getPath('userData'), 'widgets-state.json');
   readState();
 
   for (const name of WIDGET_ORDER) createWidget(name);
 
-  app.on('activate', () => {
-    for (const name of WIDGET_ORDER) {
-      if (!windows[name]) createWidget(name);
-    }
-  });
+  createTray();
+
+  /* Ctrl+Alt+W：Win+D 之后一键把所有小组件拉回桌面 */
+  globalShortcut.register('Control+Alt+W', () => toggleAllWidgets());
+
+  app.on('activate', () => showAllWidgets());
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+app.on('will-quit', () => {
+  try {
+    globalShortcut.unregisterAll();
+  } catch (err) {
+    /* 忽略 */
+  }
 });
 
 app.on('window-all-closed', () => {
-  app.quit();
+  /* 托盘常驻：窗口全隐/全关时不自动退出，只有托盘“退出”才结束进程 */
+  if (isQuitting) app.quit();
 });
