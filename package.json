@@ -1,0 +1,40 @@
+{
+  "name": "ios-widgets",
+  "version": "1.0.0",
+  "description": "iOS style desktop widgets for Windows (battery / weather / games)",
+  "main": "main.js",
+  "author": "ios-widgets",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "systeminformation": "^5.22.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.example.ioswidgets",
+    "productName": "iOSWidgets",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "widgets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "artifactName": "iOSWidgets-Portable-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "iOSWidgets-Portable-${version}.${ext}"
+    }
+  }
+}
