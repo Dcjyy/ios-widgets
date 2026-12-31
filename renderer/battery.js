@@ -63,6 +63,8 @@
       if (data.isCharging) {
         const remaining = formatRemaining(data.timeRemaining);
         statusEl.textContent = remaining ? '充电中 · ' + remaining : '充电中';
+      } else if (data.acConnected) {
+        statusEl.textContent = percent <= 20 ? '电量偏低 · 已接通电源' : '已接通电源';
       } else {
         statusEl.textContent = percent <= 20 ? '电量偏低' : '电池供电';
       }
