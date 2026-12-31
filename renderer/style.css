@@ -28,13 +28,13 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* 拖动层：铺满整个窗口。拖动本身由 renderer/common.js 交主进程处理
-   （Windows 下 CSS app-region 的拖动无法被 setMovable 关掉，锁定会失效） */
+/* 拖动区域：用系统原生 -webkit-app-region: drag（帧率最高）。
+   锁定位置时 body.pos-locked 把 drag 全部撤成 no-drag，系统层就不再拖动窗口。 */
 .window-frame {
   position: fixed;
   inset: 0;
   z-index: 0;
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
 }
 
 /* 卡片 */
@@ -53,20 +53,15 @@ body {
   overflow: hidden;
   container-type: size;
   animation: card-in 0.28s ease-out both;
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
   cursor: default;
 }
 
-/* 拖动中：整窗跟手，光标保持默认，避免出现文本光标 */
-body.dragging,
-body.dragging .card {
-  cursor: default;
-}
-
-/* 锁定位置：拖动由 common.js 判定（pos-locked 时不再发 drag-start） */
-body.pos-locked,
-body.pos-locked .card {
-  cursor: default;
+/* 锁定位置：整个窗口退出拖动区域（卡片内所有子元素一律 no-drag） */
+body.pos-locked .window-frame,
+body.pos-locked .card,
+body.pos-locked .card * {
+  -webkit-app-region: no-drag !important;
 }
 
 /* 锁定大小：隐藏右下角手柄 */
@@ -91,7 +86,13 @@ textarea,
 select,
 button,
 a,
-.no-drag {
+.no-drag,
+.game-item,
+.games-list,
+.periph-list,
+.periph-item,
+.weather-hourly,
+.weather-daily {
   -webkit-app-region: no-drag;
 }
 
@@ -173,12 +174,19 @@ a,
 }
 
 /* ==================================================================
-   天气小组件
+   天气小组件（iOS 风格：大温度 + 逐小时 + 7 天预报）
    ================================================================== */
 
 .weather-widget .card {
-  padding: 12px 16px 12px;
-  justify-content: space-between;
+  padding: 11px 14px 10px;
+  gap: 6px;
+  justify-content: flex-start;
+  background: linear-gradient(
+    170deg,
+    rgba(36, 82, 152, 0.88) 0%,
+    rgba(22, 40, 76, 0.9) 52%,
+    rgba(14, 20, 38, 0.93) 100%
+  );
 }
 
 .weather-top {
@@ -187,13 +195,14 @@ a,
   justify-content: space-between;
   gap: 8px;
   min-height: 18px;
+  flex: 0 0 auto;
 }
 
 .weather-city {
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.2px;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.9);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -205,7 +214,7 @@ a,
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.5);
   font-family: inherit;
   font-size: 10.5px;
   cursor: pointer;
@@ -213,7 +222,7 @@ a,
 }
 
 .weather-edit:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   color: #fff;
 }
 
@@ -253,7 +262,8 @@ a,
   background: rgba(255, 255, 255, 0.2);
 }
 
-.weather-main {
+/* 当前天气：左边大温度 + 天气状况，右边大图标 */
+.weather-hero {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -261,8 +271,15 @@ a,
   flex: 0 0 auto;
 }
 
+.weather-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .weather-temp {
-  font-size: 52px;
+  font-size: 50px;
   font-weight: 200;
   line-height: 0.95;
   letter-spacing: -2.5px;
@@ -277,28 +294,15 @@ a,
   margin-left: 1px;
 }
 
-.weather-icon {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
-}
-
-.weather-icon svg {
-  display: block;
-  width: 56px;
-  height: 56px;
-}
-
-.weather-bottom {
+.weather-cond {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 8px;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.78);
   letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 #desc {
@@ -309,23 +313,194 @@ a,
 
 #range {
   flex: 0 0 auto;
-  color: rgba(255, 255, 255, 0.48);
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.weather-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+}
+
+.weather-icon svg {
+  display: block;
+  width: 52px;
+  height: 52px;
 }
 
 .weather-meta {
-  margin-top: 2px;
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.4);
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.55);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.weather-error {
-  color: #ff9f0a !important;
+.weather-meta:empty {
+  display: none;
 }
 
-/* 容器查询：窗口变小时等比缩小 */
+/* 逐小时 */
+.weather-hourly {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+  margin: 1px -4px 0;
+  padding: 5px 4px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.13);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.13);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.weather-hourly[hidden] {
+  display: none;
+}
+
+.weather-hourly::-webkit-scrollbar {
+  height: 3px;
+}
+
+.weather-hourly::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.hour-cell {
+  flex: 0 0 auto;
+  width: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.hour-time {
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, 0.65);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hour-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.hour-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hour-temp {
+  font-size: 11px;
+  font-weight: 500;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.hour-pop {
+  font-size: 8px;
+  line-height: 1;
+  color: #64d2ff;
+}
+
+/* 7 天预报 */
+.weather-daily {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-right: 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.weather-daily[hidden] {
+  display: none;
+}
+
+.weather-daily::-webkit-scrollbar {
+  width: 4px;
+}
+
+.weather-daily::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.day-row {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 21px;
+  max-height: 34px;
+  font-size: 11px;
+}
+
+.day-label {
+  flex: 0 0 30px;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+}
+
+.day-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+}
+
+.day-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.day-min,
+.day-max {
+  flex: 0 0 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-min {
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.day-max {
+  color: #fff;
+}
+
+.day-bar {
+  position: relative;
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.day-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #64d2ff, #ffd60a);
+}
+
+.weather-error {
+  color: #ffb340 !important;
+}
+
+/* 窗口变小时收缩 */
 @container (max-width: 320px) {
   .weather-temp {
     font-size: 40px;
@@ -337,21 +512,22 @@ a,
   }
 
   .weather-icon svg {
-    width: 44px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
   }
 
   .weather-city,
-  .weather-bottom {
+  .weather-cond {
     font-size: 10.5px;
   }
 
-  .weather-meta {
-    display: none;
+  .day-row {
+    font-size: 10px;
   }
 }
 
-@container (max-height: 138px) {
+/* 窗口很矮（比如用户手动缩到 190 左右）：只保留当前天气 */
+@container (max-height: 210px) {
   .weather-temp {
     font-size: 38px;
     letter-spacing: -1.4px;
@@ -362,30 +538,15 @@ a,
   }
 
   .weather-icon svg {
-    width: 40px;
-    height: 40px;
+    width: 38px;
+    height: 38px;
   }
 
-  .weather-meta {
+  .weather-hourly,
+  .weather-daily {
     display: none;
   }
 }
-
-@container (max-width: 260px) {
-  .weather-temp {
-    font-size: 32px;
-  }
-
-  .weather-icon svg {
-    width: 34px;
-    height: 34px;
-  }
-
-  #range {
-    display: none;
-  }
-}
-
 /* ==================================================================
    游戏小组件
    ================================================================== */
