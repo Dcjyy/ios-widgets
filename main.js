@@ -23,7 +23,7 @@ const si = require('systeminformation');
 
 const WIDGETS = {
   battery: { width: 190, height: 190 },
-  weather: { width: 360, height: 190 },
+  weather: { width: 360, height: 440 },
   games: { width: 360, height: 280 }
 };
 
@@ -164,12 +164,15 @@ function buildContextMenu(win) {
       label: '锁定位置',
       type: 'checkbox',
       checked: prefs.locked,
-      click: (item) => {
+      click: () => {
         if (win.isDestroyed()) return;
-        win.setMovable(!item.checked);
-        if (name) setPref(name, { locked: !!item.checked });
+        /* 不依赖 item.checked（部分 Electron/Windows 版本回传的是旧值），自己取反 */
+        const next = !prefs.locked;
+        win.setMovable(!next);
+        if (name) setPref(name, { locked: next });
+        if (next) captureBounds(name, win); /* 记下锁定时的坐标，作为拉回锚点 */
         if (!win.isDestroyed()) {
-          win.webContents.send('lock-changed', { locked: !!item.checked });
+          win.webContents.send('lock-changed', { locked: next });
         }
       }
     },
@@ -177,12 +180,13 @@ function buildContextMenu(win) {
       label: '锁定大小',
       type: 'checkbox',
       checked: prefs.lockedSize,
-      click: (item) => {
+      click: () => {
         if (win.isDestroyed()) return;
-        win.setResizable(!item.checked);
-        if (name) setPref(name, { lockedSize: !!item.checked });
+        const next = !prefs.lockedSize;
+        win.setResizable(!next);
+        if (name) setPref(name, { lockedSize: next });
         if (!win.isDestroyed()) {
-          win.webContents.send('size-lock-changed', { locked: !!item.checked });
+          win.webContents.send('size-lock-changed', { locked: next });
         }
       }
     },
@@ -268,7 +272,38 @@ function createWidget(name) {
     win.webContents.send('size-lock-changed', { locked: prefs.lockedSize });
   });
 
-  win.on('move', () => captureBounds(name, win));
+  /* 页面每次加载完都同步一次锁定状态，避免 ready-to-show 早于渲染层监听导致丢失 */
+  win.webContents.on('did-finish-load', () => {
+    if (win.isDestroyed()) return;
+    const cur = widgetPrefs(name);
+    win.webContents.send('lock-changed', { locked: cur.locked });
+    win.webContents.send('size-lock-changed', { locked: cur.lockedSize });
+  });
+
+  /* 锁定位置 · 第 1 道：原生拖动会触发 will-move，preventDefault 后窗口不动 */
+  win.on('will-move', (event) => {
+    if (widgetPrefs(name).locked) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    }
+  });
+
+  /* 锁定位置 · 第 2 道：万一已被挪动，立刻拉回锁定前记录的坐标 */
+  win.on('move', () => {
+    if (widgetPrefs(name).locked) {
+      const saved = widgetState[name] || {};
+      const b = win.getBounds();
+      if (
+        typeof saved.x === 'number' &&
+        typeof saved.y === 'number' &&
+        (b.x !== saved.x || b.y !== saved.y)
+      ) {
+        win.setBounds({ x: saved.x, y: saved.y, width: b.width, height: b.height }, false);
+        return;
+      }
+    }
+    captureBounds(name, win);
+  });
+
   win.on('resize', () => captureBounds(name, win));
   win.on('closed', () => {
     if (windows[name] === win) delete windows[name];
@@ -695,16 +730,76 @@ ipcMain.handle('get-weather', async (_event, city) => {
       'latitude=' + place.latitude,
       'longitude=' + place.longitude,
       'current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m',
-      'daily=temperature_2m_max,temperature_2m_min',
+      'hourly=temperature_2m,weather_code,is_day,precipitation_probability',
+      'daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset',
       'timezone=auto',
-      'forecast_days=1'
+      'forecast_days=7',
+      'wind_speed_unit=kmh'
     ].join('&');
 
     const data = await httpsGetJson('https://api.open-meteo.com/v1/forecast?' + params);
     const current = (data && data.current) || {};
     const daily = (data && data.daily) || {};
+    const hourly = (data && data.hourly) || {};
     const maxArr = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max : [];
     const minArr = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min : [];
+    const codeArr = Array.isArray(daily.weather_code) ? daily.weather_code : [];
+    const dateArr = Array.isArray(daily.time) ? daily.time : [];
+    const sunriseArr = Array.isArray(daily.sunrise) ? daily.sunrise : [];
+    const sunsetArr = Array.isArray(daily.sunset) ? daily.sunset : [];
+
+    const roundOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
+
+    /* 逐小时：从当前小时起取 24 条 */
+    const hTime = Array.isArray(hourly.time) ? hourly.time : [];
+    const hTemp = Array.isArray(hourly.temperature_2m) ? hourly.temperature_2m : [];
+    const hCode = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
+    const hDay = Array.isArray(hourly.is_day) ? hourly.is_day : [];
+    const hPop = Array.isArray(hourly.precipitation_probability)
+      ? hourly.precipitation_probability
+      : [];
+
+    const nowKey = String(current.time || '').slice(0, 13);
+    let startIdx = 0;
+    if (nowKey) {
+      const exact = hTime.findIndex((t) => String(t).slice(0, 13) === nowKey);
+      if (exact >= 0) startIdx = exact;
+      else {
+        const later = hTime.findIndex((t) => String(t).slice(0, 13) > nowKey);
+        if (later >= 0) startIdx = later;
+      }
+    }
+
+    const hourlyList = [];
+    for (let i = startIdx; i < Math.min(startIdx + 24, hTime.length); i += 1) {
+      hourlyList.push({
+        time: String(hTime[i] || '').slice(11, 16),
+        temp: roundOrNull(hTemp[i]),
+        code: typeof hCode[i] === 'number' ? hCode[i] : 0,
+        isDay: hDay[i] !== 0,
+        pop: roundOrNull(hPop[i])
+      });
+    }
+
+    /* 7 天预报：今天 / 明天 / 周几 */
+    const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const dailyList = [];
+    for (let i = 0; i < dateArr.length && i < 7; i += 1) {
+      const ds = String(dateArr[i] || '');
+      let label = ds;
+      const bits = ds.split('-').map((n) => parseInt(n, 10));
+      if (bits.length === 3 && bits[0] && bits[1] && bits[2]) {
+        const weekday = WEEK[new Date(bits[0], bits[1] - 1, bits[2]).getDay()];
+        label = i === 0 ? '今天' : i === 1 ? '明天' : weekday;
+      }
+      dailyList.push({
+        date: ds,
+        label,
+        max: roundOrNull(maxArr[i]),
+        min: roundOrNull(minArr[i]),
+        code: typeof codeArr[i] === 'number' ? codeArr[i] : 0
+      });
+    }
 
     const cityName = place.name || explicit || '北京';
 
@@ -717,14 +812,18 @@ ipcMain.handle('get-weather', async (_event, city) => {
     return {
       ok: true,
       city: cityName,
-      temp: Math.round(current.temperature_2m),
-      feelsLike: Math.round(current.apparent_temperature),
-      humidity: Math.round(current.relative_humidity_2m),
-      wind: Math.round(current.wind_speed_10m),
+      temp: roundOrNull(current.temperature_2m),
+      feelsLike: roundOrNull(current.apparent_temperature),
+      humidity: roundOrNull(current.relative_humidity_2m),
+      wind: roundOrNull(current.wind_speed_10m),
       code: typeof current.weather_code === 'number' ? current.weather_code : 0,
       isDay: current.is_day === 1,
-      max: Math.round(maxArr[0]),
-      min: Math.round(minArr[0])
+      max: roundOrNull(maxArr[0]),
+      min: roundOrNull(minArr[0]),
+      sunrise: String(sunriseArr[0] || '').slice(11, 16),
+      sunset: String(sunsetArr[0] || '').slice(11, 16),
+      hourly: hourlyList,
+      daily: dailyList
     };
   } catch (err) {
     return { ok: false, error: '天气服务请求失败：' + String((err && err.message) || err) };
@@ -1106,71 +1205,9 @@ ipcMain.on('set-always-on-top', (event, value) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* 拖动：主进程按光标位置移动窗口                                       */
-/* Windows 下 CSS 的 -webkit-app-region: drag 走 WM_NCHITTEST，           */
-/* setMovable(false) 管不住它，所以拖动改成自己实现，锁定才真的生效。     */
+/* 拖动：恢复为系统原生拖动（-webkit-app-region: drag），帧率最高。        */
+/* 锁定位置由 will-move 拦截 + move 拉回 + 取消拖拽区 三重保证。          */
 /* ------------------------------------------------------------------ */
-
-let dragSession = null;
-
-function stopDrag() {
-  if (!dragSession) return;
-  const { timer, win, name } = dragSession;
-  dragSession = null;
-  if (timer) clearInterval(timer);
-  if (win && !win.isDestroyed()) captureBounds(name, win);
-}
-
-ipcMain.on('drag-start', (event) => {
-  stopDrag();
-
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return;
-
-  const name = win.__widgetName || '';
-  if (name && widgetPrefs(name).locked) return; /* 锁定的窗口不接受拖动 */
-
-  const cursor = screen.getCursorScreenPoint();
-  const [wx, wy] = win.getPosition();
-
-  dragSession = {
-    win,
-    name,
-    dx: cursor.x - wx,
-    dy: cursor.y - wy,
-    lastX: cursor.x,
-    lastY: cursor.y,
-    still: 0,
-    timer: setInterval(() => {
-      if (!dragSession || !dragSession.win || dragSession.win.isDestroyed()) {
-        stopDrag();
-        return;
-      }
-      const point = screen.getCursorScreenPoint();
-
-      /* 光标停住 1.2 秒就认为拖拽结束（防止 mouseup 落在窗口外收不到） */
-      if (point.x === dragSession.lastX && point.y === dragSession.lastY) {
-        dragSession.still += 16;
-        if (dragSession.still > 1200) {
-          stopDrag();
-          return;
-        }
-      } else {
-        dragSession.still = 0;
-        dragSession.lastX = point.x;
-        dragSession.lastY = point.y;
-      }
-
-      try {
-        dragSession.win.setPosition(point.x - dragSession.dx, point.y - dragSession.dy, false);
-      } catch (err) {
-        stopDrag();
-      }
-    }, 16)
-  };
-});
-
-ipcMain.on('drag-end', () => stopDrag());
 
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */
