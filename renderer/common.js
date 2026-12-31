@@ -131,6 +131,9 @@
   /* 锁定位置 / 锁定大小：由右键菜单经主进程推送过来 */
   function applyLock(locked) {
     document.body.classList.toggle('pos-locked', !!locked);
+    if (locked && window.api && typeof window.api.stopDrag === 'function') {
+      window.api.stopDrag();
+    }
   }
 
   function applySizeLock(locked) {
@@ -147,11 +150,41 @@
     }
   }
 
+  /* 拖动窗口：交给主进程按光标位置移动，锁定时不响应 */
+  const NO_DRAG_SELECTOR =
+    'input, textarea, select, button, a, .no-drag, .resize-handle, .game-item, .periph-list, .games-list';
+
+  function bindWindowDrag() {
+    let dragging = false;
+
+    function endDrag() {
+      if (!dragging) return;
+      dragging = false;
+      document.body.classList.remove('dragging');
+      if (window.api && typeof window.api.stopDrag === 'function') window.api.stopDrag();
+    }
+
+    document.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      if (document.body.classList.contains('pos-locked')) return;
+      const target = event.target;
+      if (target && target.closest && target.closest(NO_DRAG_SELECTOR)) return;
+
+      dragging = true;
+      document.body.classList.add('dragging');
+      if (window.api && typeof window.api.startDrag === 'function') window.api.startDrag();
+    });
+
+    document.addEventListener('mouseup', endDrag);
+    window.addEventListener('blur', endDrag);
+  }
+
   onReady(() => {
     injectResizeHandle();
     markNoDrag();
     guardInputs();
     bindLockEvents();
+    bindWindowDrag();
 
     const observer = new MutationObserver(() => markNoDrag());
     observer.observe(document.body, { childList: true, subtree: true });
