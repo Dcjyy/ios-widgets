@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'" />
+    <title>电池</title>
+    <link rel="stylesheet" href="../renderer/style.css" />
+  </head>
+  <body class="battery-widget">
+    <div class="window-frame"></div>
+
+    <div class="card">
+      <div class="battery-ring">
+        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+          <circle class="ring-track" cx="50" cy="50" r="42"></circle>
+          <circle class="ring-value" id="ring" cx="50" cy="50" r="42"></circle>
+        </svg>
+        <div class="battery-center">
+          <div class="battery-percent" id="percent">--</div>
+          <div class="battery-status" id="status">读取中</div>
+        </div>
+      </div>
+    </div>
+
+    <script src="../renderer/common.js"></script>
+    <script src="../renderer/battery.js"></script>
+  </body>
+</html>
