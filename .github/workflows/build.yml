@@ -8,16 +8,6 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30name: Build Windows Portable EXE
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: windows-latest
     timeout-minutes: 30
     permissions:
       contents: write
@@ -52,27 +42,3 @@ jobs:
           name: iOSWidgets Portable 1.0.0
           files: dist/*.exe
           fail_on_unmatched_files: true
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build portable exe
-        run: npm run build
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iOSWidgets-Portable
-          path: dist/*.exe
-          if-no-files-found: error
