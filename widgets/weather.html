@@ -26,17 +26,21 @@
         <button class="weather-edit no-drag" id="editBtn" type="button" title="更换城市">编辑</button>
       </div>
 
-      <div class="weather-main">
-        <div class="weather-temp" id="temp">--<span class="unit">°</span></div>
+      <div class="weather-hero">
+        <div class="weather-hero-left">
+          <div class="weather-temp" id="temp">--<span class="unit">°</span></div>
+          <div class="weather-cond">
+            <span id="desc">读取中…</span>
+            <span id="range"></span>
+          </div>
+        </div>
         <div class="weather-icon" id="icon"></div>
       </div>
 
-      <div class="weather-bottom">
-        <span id="desc">读取中…</span>
-        <span id="range"></span>
-      </div>
-
       <div class="weather-meta" id="meta"></div>
+
+      <div class="weather-hourly" id="hourly" hidden></div>
+      <div class="weather-daily" id="daily" hidden></div>
 
       <div class="weather-toast" id="toast" hidden></div>
     </div>
