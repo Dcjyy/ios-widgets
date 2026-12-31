@@ -246,14 +246,22 @@ function httpsGetJson(url, timeoutMs) {
 ipcMain.handle('get-battery', async () => {
   try {
     const data = await si.battery();
+    const pick = (camel, lower) => (data[camel] !== undefined ? data[camel] : data[lower]);
     return {
-      hasBattery: !!data.hasbattery,
-      percent: Number(data.percent) || 0,
-      isCharging: !!data.ischarging,
-      timeRemaining: Number(data.timeremaining) || 0
+      hasBattery: !!pick('hasBattery', 'hasbattery'),
+      percent: Number(pick('percent', 'percent')) || 0,
+      isCharging: !!pick('isCharging', 'ischarging'),
+      acConnected: !!pick('acConnected', 'acconnected'),
+      timeRemaining: Number(pick('timeRemaining', 'timeremaining')) || 0
     };
   } catch (err) {
-    return { hasBattery: false, percent: 0, isCharging: false, timeRemaining: 0 };
+    return {
+      hasBattery: false,
+      percent: 0,
+      isCharging: false,
+      acConnected: false,
+      timeRemaining: 0
+    };
   }
 });
 
