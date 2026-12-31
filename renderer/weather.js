@@ -46,6 +46,8 @@
   const inputEl = $('cityInput');
   const editBtn = $('editBtn');
   const toastEl = $('toast');
+  const hourlyEl = $('hourly');
+  const dailyEl = $('daily');
 
   let currentCity = '';
   let loading = false;
@@ -147,6 +149,123 @@
     return Number.isFinite(n) ? Math.round(n) : null;
   }
 
+  function esc(text) {
+    return String(text === undefined || text === null ? '' : text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function clearForecast() {
+    if (hourlyEl) {
+      hourlyEl.hidden = true;
+      hourlyEl.innerHTML = '';
+    }
+    if (dailyEl) {
+      dailyEl.hidden = true;
+      dailyEl.innerHTML = '';
+    }
+  }
+
+  /* 逐小时：现在 / 18:00 / 19:00 … 每格 = 时间 + 小图标 + 温度（降水概率 >= 20% 才显示） */
+  function renderHourly(list) {
+    if (!hourlyEl) return;
+    if (!Array.isArray(list) || !list.length) {
+      hourlyEl.hidden = true;
+      hourlyEl.innerHTML = '';
+      return;
+    }
+    hourlyEl.innerHTML = list
+      .map((h, index) => {
+        const meta = WMO[h.code] || { icon: 'clear' };
+        const t = safeRound(h.temp);
+        const label = index === 0 ? '现在' : h.time || '';
+        const pop =
+          typeof h.pop === 'number' && h.pop >= 20
+            ? '<div class="hour-pop">' + h.pop + '%</div>'
+            : '';
+        return (
+          '<div class="hour-cell">' +
+          '<div class="hour-time">' +
+          esc(label) +
+          '</div>' +
+          '<div class="hour-icon">' +
+          iconSvg(meta.icon, h.isDay) +
+          '</div>' +
+          '<div class="hour-temp">' +
+          (t === null ? '--' : t + '°') +
+          '</div>' +
+          pop +
+          '</div>'
+        );
+      })
+      .join('');
+    hourlyEl.hidden = false;
+  }
+
+  /* 7 天预报：今天 / 明天 / 周几 + 图标 + 最低温 —— 区间条 —— 最高温 */
+  function renderDaily(list) {
+    if (!dailyEl) return;
+    if (!Array.isArray(list) || !list.length) {
+      dailyEl.hidden = true;
+      dailyEl.innerHTML = '';
+      return;
+    }
+
+    const values = [];
+    list.forEach((d) => {
+      const mx = safeRound(d.max);
+      const mn = safeRound(d.min);
+      if (mx !== null) values.push(mx);
+      if (mn !== null) values.push(mn);
+    });
+    const low = values.length ? Math.min.apply(null, values) : 0;
+    const high = values.length ? Math.max.apply(null, values) : 1;
+    const span = Math.max(1, high - low);
+
+    dailyEl.innerHTML = list
+      .map((d) => {
+        const meta = WMO[d.code] || { icon: 'clear' };
+        const mx = safeRound(d.max);
+        const mn = safeRound(d.min);
+
+        let bar = '';
+        if (mx !== null && mn !== null) {
+          const left = Math.min(88, Math.max(0, Math.round(((mn - low) / span) * 100)));
+          const width = Math.max(10, Math.round(((mx - mn) / span) * 100));
+          bar =
+            '<span class="day-bar-fill" style="left:' +
+            left +
+            '%;width:' +
+            Math.min(100 - left, width) +
+            '%"></span>';
+        }
+
+        return (
+          '<div class="day-row">' +
+          '<span class="day-label">' +
+          esc(d.label || '') +
+          '</span>' +
+          '<span class="day-icon">' +
+          iconSvg(meta.icon, true) +
+          '</span>' +
+          '<span class="day-min">' +
+          (mn === null ? '--' : mn + '°') +
+          '</span>' +
+          '<span class="day-bar">' +
+          bar +
+          '</span>' +
+          '<span class="day-max">' +
+          (mx === null ? '--' : mx + '°') +
+          '</span>' +
+          '</div>'
+        );
+      })
+      .join('');
+    dailyEl.hidden = false;
+  }
+
   function renderFailure(data) {
     const info = data || {};
     const notFound = !!info.notFound;
@@ -165,6 +284,7 @@
         ? '试试全称：常州市 / 江油市 / 平武县'
         : '检查网络后重试，或点“编辑”更换城市';
     }
+    clearForecast();
   }
 
   function render(data) {
@@ -202,6 +322,9 @@
       metaEl.textContent = parts.join(' · ');
       metaEl.style.display = parts.length ? '' : 'none';
     }
+
+    renderHourly(data.hourly);
+    renderDaily(data.daily);
   }
 
   function readStoredCity() {
