@@ -8,6 +8,9 @@
   const ring = document.getElementById('ring');
   const percentEl = document.getElementById('percent');
   const statusEl = document.getElementById('status');
+  const listEl = document.getElementById('periphList');
+  const emptyEl = document.getElementById('periphEmpty');
+  const noteEl = document.getElementById('periphNote');
 
   const COLOR_LOW = '#ff453a';
   const COLOR_CHARGING = '#30d158';
@@ -37,8 +40,11 @@
     return hours + ' 小时 ' + mins + ' 分';
   }
 
-  function render(data) {
-    if (!data || !data.hasBattery) {
+  /* 上半部分：系统电池 */
+  function renderSystem(system) {
+    const data = system || {};
+
+    if (!data.hasBattery) {
       if (percentEl) percentEl.textContent = '--';
       if (statusEl) statusEl.textContent = '未检测到电池';
       setRing(0, COLOR_NONE);
@@ -71,15 +77,82 @@
     }
   }
 
+  /* 下半部分：蓝牙外设电量 */
+  function renderPeripherals(peripherals) {
+    if (!listEl || !emptyEl) return;
+
+    const items = Array.isArray(peripherals) ? peripherals : [];
+    listEl.textContent = '';
+
+    if (!items.length) {
+      listEl.hidden = true;
+      emptyEl.hidden = false;
+      emptyEl.textContent = '未检测到无线外设';
+      if (noteEl) noteEl.hidden = true;
+      return;
+    }
+
+    let hasUnknown = false;
+
+    items.forEach((item) => {
+      const row = document.createElement('li');
+      row.className = 'periph-item';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'periph-name';
+      nameEl.textContent = String((item && item.name) || '未知设备');
+      nameEl.title = String((item && item.name) || '');
+      nameEl.style.webkitAppRegion = 'no-drag';
+
+      const typeEl = document.createElement('span');
+      typeEl.className = 'periph-type';
+      typeEl.textContent = String((item && item.type) || '蓝牙设备');
+
+      const pctEl = document.createElement('span');
+      pctEl.className = 'periph-pct';
+
+      const raw = item ? item.batteryPercent : null;
+      const value = raw === null || raw === undefined ? NaN : Number(raw);
+
+      if (!Number.isFinite(value)) {
+        pctEl.classList.add('unknown');
+        pctEl.textContent = '不可读';
+        hasUnknown = true;
+      } else {
+        const percent = Math.max(0, Math.min(100, Math.round(value)));
+        pctEl.textContent = percent + '%';
+        pctEl.classList.add(percent <= 20 ? 'low' : percent <= 50 ? 'mid' : 'high');
+      }
+
+      row.appendChild(nameEl);
+      row.appendChild(typeEl);
+      row.appendChild(pctEl);
+      listEl.appendChild(row);
+    });
+
+    listEl.hidden = false;
+    emptyEl.hidden = true;
+    if (noteEl) noteEl.hidden = !hasUnknown;
+  }
+
   async function update() {
     try {
       if (!window.api || typeof window.api.getBattery !== 'function') return;
       const data = await window.api.getBattery();
-      render(data);
+
+      if (data && data.system) {
+        renderSystem(data.system);
+        renderPeripherals(data.peripherals);
+      } else {
+        /* 兼容旧结构（扁平字段） */
+        renderSystem(data);
+        renderPeripherals([]);
+      }
     } catch (err) {
       if (percentEl) percentEl.textContent = '--';
       if (statusEl) statusEl.textContent = '读取失败';
       setRing(0, COLOR_NONE);
+      renderPeripherals([]);
     }
   }
 
