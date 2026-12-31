@@ -28,12 +28,13 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* 拖动层：铺满整个窗口，作为窗口拖动区域 */
+/* 拖动层：铺满整个窗口。拖动本身由 renderer/common.js 交主进程处理
+   （Windows 下 CSS app-region 的拖动无法被 setMovable 关掉，锁定会失效） */
 .window-frame {
   position: fixed;
   inset: 0;
   z-index: 0;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 
 /* 卡片 */
@@ -52,14 +53,20 @@ body {
   overflow: hidden;
   container-type: size;
   animation: card-in 0.28s ease-out both;
-  /* 卡片铺满窗口，必须自己也是拖动区，否则 .window-frame 被完全盖住、窗口拖不动 */
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
+  cursor: default;
 }
 
-/* 锁定位置：拖动层与卡片都退出拖动，窗口位置被钉死 */
-body.pos-locked .window-frame,
+/* 拖动中：整窗跟手，光标保持默认，避免出现文本光标 */
+body.dragging,
+body.dragging .card {
+  cursor: default;
+}
+
+/* 锁定位置：拖动由 common.js 判定（pos-locked 时不再发 drag-start） */
+body.pos-locked,
 body.pos-locked .card {
-  -webkit-app-region: no-drag;
+  cursor: default;
 }
 
 /* 锁定大小：隐藏右下角手柄 */
