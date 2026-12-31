@@ -1,0 +1,541 @@
+/* ==================================================================
+   iOS Widgets 通用样式
+   ================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
+    'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(255, 255, 255, 0.96);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+/* 拖动层：铺满整个窗口，作为窗口拖动区域 */
+.window-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  -webkit-app-region: drag;
+}
+
+/* 卡片 */
+.card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 22px;
+  background: rgba(28, 28, 30, 0.78);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  container-type: size;
+  animation: card-in 0.28s ease-out both;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 交互元素不参与拖动 */
+input,
+textarea,
+select,
+button,
+a,
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ==================================================================
+   电池小组件
+   ================================================================== */
+
+.battery-widget .card {
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.battery-ring {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 用容器单位锁定正方形，避免 SVG 百分比宽高互相串位 */
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.battery-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 8;
+}
+
+.ring-value {
+  fill: none;
+  stroke: #0a84ff;
+  stroke-width: 8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease;
+}
+
+.battery-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.battery-percent {
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1.05;
+  letter-spacing: -0.6px;
+}
+
+.battery-status {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.battery-status + .battery-status {
+  margin-top: -1px;
+}
+
+/* ==================================================================
+   天气小组件
+   ================================================================== */
+
+.weather-widget .card {
+  padding: 12px 16px 12px;
+  justify-content: space-between;
+}
+
+.weather-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.weather-city {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: rgba(255, 255, 255, 0.82);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.weather-edit {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.weather-edit:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.city-form {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  display: none;
+  gap: 6px;
+}
+
+.city-form.show {
+  display: flex;
+}
+
+.city-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.city-form input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.city-form input:focus {
+  border-color: rgba(10, 132, 255, 0.85);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.weather-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.weather-temp {
+  font-size: 52px;
+  font-weight: 200;
+  line-height: 0.95;
+  letter-spacing: -2.5px;
+  white-space: nowrap;
+}
+
+.weather-temp .unit {
+  font-size: 22px;
+  font-weight: 300;
+  letter-spacing: 0;
+  vertical-align: top;
+  margin-left: 1px;
+}
+
+.weather-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+}
+
+.weather-icon svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+}
+
+.weather-bottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+  letter-spacing: 0.2px;
+}
+
+#desc {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#range {
+  flex: 0 0 auto;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.weather-meta {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.4);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.weather-error {
+  color: #ff9f0a !important;
+}
+
+/* 容器查询：窗口变小时等比缩小 */
+@container (max-width: 320px) {
+  .weather-temp {
+    font-size: 40px;
+    letter-spacing: -1.6px;
+  }
+
+  .weather-temp .unit {
+    font-size: 17px;
+  }
+
+  .weather-icon svg {
+    width: 44px;
+    height: 44px;
+  }
+
+  .weather-city,
+  .weather-bottom {
+    font-size: 10.5px;
+  }
+
+  .weather-meta {
+    display: none;
+  }
+}
+
+@container (max-height: 138px) {
+  .weather-temp {
+    font-size: 38px;
+    letter-spacing: -1.4px;
+  }
+
+  .weather-temp .unit {
+    font-size: 16px;
+  }
+
+  .weather-icon svg {
+    width: 40px;
+    height: 40px;
+  }
+
+  .weather-meta {
+    display: none;
+  }
+}
+
+@container (max-width: 260px) {
+  .weather-temp {
+    font-size: 32px;
+  }
+
+  .weather-icon svg {
+    width: 34px;
+    height: 34px;
+  }
+
+  #range {
+    display: none;
+  }
+}
+
+/* ==================================================================
+   游戏小组件
+   ================================================================== */
+
+.games-widget .card {
+  padding: 12px 6px 8px 14px;
+  gap: 8px;
+}
+
+.games-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+}
+
+.games-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.games-count {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.games-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 2px 0;
+  list-style: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.games-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.games-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.games-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.games-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.game-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  transition: background 0.15s ease;
+}
+
+.game-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.game-badge {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.game-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.game-source {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 9.5px;
+  letter-spacing: 0.2px;
+}
+
+.empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 12px;
+  text-align: center;
+}
+
+.empty-state .empty-hint {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.empty-state[hidden] {
+  display: none;
+}
+
+.games-list[hidden] {
+  display: none;
+}
+
+/* ==================================================================
+   调整大小手柄
+   ================================================================== */
+
+.resize-handle {
+  position: fixed;
+  right: 3px;
+  bottom: 3px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.9);
+  opacity: 0.6;
+  cursor: nwse-resize;
+  -webkit-app-region: no-drag;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.resize-handle:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.resize-handle:active {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.resize-handle svg {
+  pointer-events: none;
+}
+
+body.resizing,
+body.resizing * {
+  cursor: nwse-resize !important;
+}
