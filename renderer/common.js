@@ -55,6 +55,7 @@
 
     function onMouseDown(event) {
       if (event.button !== 0) return;
+      if (document.body.classList.contains('size-locked')) return;
       event.preventDefault();
       event.stopPropagation();
 
@@ -127,10 +128,30 @@
     });
   }
 
+  /* 锁定位置 / 锁定大小：由右键菜单经主进程推送过来 */
+  function applyLock(locked) {
+    document.body.classList.toggle('pos-locked', !!locked);
+  }
+
+  function applySizeLock(locked) {
+    document.body.classList.toggle('size-locked', !!locked);
+  }
+
+  function bindLockEvents() {
+    if (!window.api) return;
+    if (typeof window.api.onLockChange === 'function') {
+      window.api.onLockChange((payload) => applyLock(payload && payload.locked));
+    }
+    if (typeof window.api.onSizeLockChange === 'function') {
+      window.api.onSizeLockChange((payload) => applySizeLock(payload && payload.locked));
+    }
+  }
+
   onReady(() => {
     injectResizeHandle();
     markNoDrag();
     guardInputs();
+    bindLockEvents();
 
     const observer = new MutationObserver(() => markNoDrag());
     observer.observe(document.body, { childList: true, subtree: true });
