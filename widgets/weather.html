@@ -11,12 +11,19 @@
 
     <div class="card">
       <form class="city-form" id="cityForm" autocomplete="off">
-        <input id="cityInput" type="text" placeholder="输入城市名，回车确认" spellcheck="false" />
+        <input
+          id="cityInput"
+          class="no-drag"
+          type="text"
+          placeholder="城市名，如 上海"
+          spellcheck="false"
+        />
+        <button class="city-submit no-drag" id="citySave" type="submit">保存</button>
       </form>
 
       <div class="weather-top">
         <div class="weather-city" id="city">定位中…</div>
-        <button class="weather-edit" id="editBtn" type="button" title="更换城市">编辑</button>
+        <button class="weather-edit no-drag" id="editBtn" type="button" title="更换城市">编辑</button>
       </div>
 
       <div class="weather-main">
@@ -30,6 +37,8 @@
       </div>
 
       <div class="weather-meta" id="meta"></div>
+
+      <div class="weather-toast" id="toast" hidden></div>
     </div>
 
     <script src="../renderer/common.js"></script>
