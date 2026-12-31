@@ -25,11 +25,7 @@ contextBridge.exposeInMainWorld('api', {
   setSize: (width, height) => ipcRenderer.send('set-size', width, height),
   setAlwaysOnTop: (value) => ipcRenderer.send('set-always-on-top', !!value),
 
-  /* 拖动窗口（由主进程按光标移动，锁定时主进程直接忽略） */
-  startDrag: () => ipcRenderer.send('drag-start'),
-  stopDrag: () => ipcRenderer.send('drag-end'),
-
-  /* 锁定状态变化（右键菜单 → 主进程 → 渲染层） */
+  /* 锁定状态变化（右键菜单 → 主进程 → 渲染层：撤掉拖拽区域） */
   onLockChange: (handler) => on('lock-changed', handler),
   onSizeLockChange: (handler) => on('size-lock-changed', handler)
 });
