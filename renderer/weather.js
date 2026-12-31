@@ -45,6 +45,7 @@
   const formEl = $('cityForm');
   const inputEl = $('cityInput');
   const editBtn = $('editBtn');
+  const toastEl = $('toast');
 
   let currentCity = '';
   let loading = false;
@@ -146,17 +147,29 @@
     return Number.isFinite(n) ? Math.round(n) : null;
   }
 
+  function renderFailure(data) {
+    const info = data || {};
+    const notFound = !!info.notFound;
+
+    if (cityEl) cityEl.textContent = currentCity || '天气';
+    if (tempEl) tempEl.innerHTML = '--<span class="unit">°</span>';
+    if (iconEl) iconEl.innerHTML = '';
+    if (descEl) {
+      descEl.textContent = notFound ? '未找到该城市' : '天气获取失败';
+      descEl.classList.add('weather-error');
+    }
+    if (rangeEl) rangeEl.textContent = '';
+    if (metaEl) {
+      metaEl.style.display = '';
+      metaEl.textContent = notFound
+        ? '换个名字试试，例如 上海 / 成都 / 伦敦'
+        : '检查网络后重试，或点“编辑”更换城市';
+    }
+  }
+
   function render(data) {
     if (!data || !data.ok) {
-      if (cityEl) cityEl.textContent = currentCity || '天气';
-      if (tempEl) tempEl.textContent = '--';
-      if (iconEl) iconEl.innerHTML = '';
-      if (descEl) {
-        descEl.textContent = '天气获取失败';
-        descEl.classList.add('weather-error');
-      }
-      if (rangeEl) rangeEl.textContent = '';
-      if (metaEl) metaEl.textContent = '检查网络后重试，或点击“编辑”更换城市';
+      renderFailure(data);
       return;
     }
 
@@ -208,19 +221,57 @@
     }
   }
 
-  async function load(cityName) {
-    if (loading) return;
+  let loadedCity = '';
+  let toastTimer = null;
+
+  function showToast(message) {
+    if (!toastEl) return;
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+      toastTimer = null;
+    }, 2600);
+  }
+
+  async function load(cityName, options) {
+    const explicit = !!(options && options.explicit);
     if (typeof cityName === 'string') currentCity = cityName.trim();
+    if (loading && !explicit) return;
 
     loading = true;
-    if (descEl && !descEl.textContent) descEl.textContent = '读取中…';
+    if (descEl) {
+      descEl.classList.remove('weather-error');
+      descEl.textContent = '加载中…';
+    }
 
     try {
-      if (!window.api || typeof window.api.getWeather !== 'function') return;
+      if (!window.api || typeof window.api.getWeather !== 'function') {
+        renderFailure({ error: '渲染进程接口不可用' });
+        if (explicit) showToast('读取接口不可用');
+        return;
+      }
+
       const data = await window.api.getWeather(currentCity);
-      render(data);
+
+      if (data && data.ok) {
+        render(data);
+        if (data.city) {
+          currentCity = data.city;
+          loadedCity = data.city;
+          storeCity(currentCity);
+          if (editBtn) editBtn.textContent = '编辑';
+        }
+        if (explicit) showToast('已切换到 ' + (data.city || currentCity));
+        return;
+      }
+
+      renderFailure(data);
+      if (explicit) showToast((data && data.error) || '加载失败');
     } catch (err) {
-      render(null);
+      renderFailure({ error: String((err && err.message) || err) });
+      if (explicit) showToast('加载失败：' + String((err && err.message) || err));
     } finally {
       loading = false;
     }
@@ -241,29 +292,63 @@
     formEl.classList.remove('show');
   }
 
+  function submitCity() {
+    const value = inputEl ? String(inputEl.value || '').trim() : '';
+
+    if (!value) {
+      showToast('请输入城市名');
+      if (inputEl) inputEl.focus();
+      return;
+    }
+
+    hideForm();
+
+    if (value === loadedCity) {
+      showToast('当前已经是 ' + value);
+      return;
+    }
+
+    currentCity = value;
+    storeCity(value);
+    load(value, { explicit: true });
+  }
+
   if (editBtn) {
-    editBtn.addEventListener('click', showForm);
+    editBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      showForm();
+    });
   }
 
   if (formEl) {
     formEl.addEventListener('submit', (event) => {
       event.preventDefault();
-      const value = inputEl ? inputEl.value.trim() : '';
-      currentCity = value;
-      storeCity(value);
-      hideForm();
-      load(value);
+      submitCity();
     });
   }
 
   if (inputEl) {
     inputEl.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitCity();
+      } else if (event.key === 'Escape') {
         event.preventDefault();
         hideForm();
       }
     });
-    inputEl.addEventListener('mousedown', (event) => event.stopPropagation());
+
+    /* Enter 之外再补两次机会：change 和 blur，避免某些情况下回车不生效 */
+    inputEl.addEventListener('change', () => {
+      if (inputEl.value.trim()) submitCity();
+    });
+
+    inputEl.addEventListener('blur', () => {
+      if (!formEl || !formEl.classList.contains('show')) return;
+      if (inputEl.value.trim()) submitCity();
+      else hideForm();
+    });
   }
 
   document.addEventListener('keydown', (event) => {
