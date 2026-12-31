@@ -162,7 +162,7 @@
     if (metaEl) {
       metaEl.style.display = '';
       metaEl.textContent = notFound
-        ? '换个名字试试，例如 上海 / 成都 / 伦敦'
+        ? '试试全称：常州市 / 江油市 / 平武县'
         : '检查网络后重试，或点“编辑”更换城市';
     }
   }
